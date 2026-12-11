@@ -9,14 +9,34 @@ run_if_not_running() {
 	fi
 }
 
-run_if_not_running "web-call" /usr/bin/dash "$HOME/.scripts/web-call"
-run_if_not_running "tmuxp load.*work" /usr/bin/dash "$HOME/.scripts/work-tmux"
-run_if_not_running "code" /usr/local/bin/st -t code -e ssh cc
-run_if_not_running "web-uberall"/usr/bin/dash "$HOME/.scripts/web-uberall"
-run_if_not_running "web-pessoal" /usr/bin/dash "$HOME/.scripts/web-pessoal"
+# Start the claude-box VM (Proxmox VMID 110) if it is stopped.
+start_claude_box() {
+	pve() {
+		ssh -o BatchMode=yes -o ConnectTimeout=5 \
+			-i "$HOME/.ssh/personal_id_ed25519_2023-11" proxmox "$@"
+	}
+	if ! status=$(pve qm status 110); then
+		printf 'error: %s\n' "cannot reach Proxmox to check claude-box" >&2
+		notify-send -u critical "claude-box" "Cannot reach Proxmox"
+		return 1
+	fi
+	case $status in
+	*stopped*)
+		notify-send "claude-box" "Starting the VM"
+		pve qm start 110 && notify-send "claude-box" "VM started"
+		;;
+	esac
+}
+
+start_claude_box &
+run_if_not_running "web-call" "$HOME/.scripts/web-call"
+run_if_not_running "tmuxp load.*work" "$HOME/.scripts/work-tmux"
+run_if_not_running "code" st -t code -e herdr --session code
+run_if_not_running "web-uberall" "$HOME/.scripts/web-uberall"
+run_if_not_running "web-pessoal" "$HOME/.scripts/web-pessoal"
 /usr/bin/bash "$HOME/.scripts/configure-trackball.sh" &
-run_if_not_running "slack" /usr/bin/slack &
-run_if_not_running "whispering" /usr/bin/whispering &
+run_if_not_running "slack" slack &
+run_if_not_running "whispering" whispering &
 rm $HOME/Downloads
 run_if_not_running "mailsync" mailsync &
 # run_if_not_running "awsvpnclient" "$HOME/.local/bin/awsvpnclient"
