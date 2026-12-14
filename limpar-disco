@@ -147,6 +147,13 @@ nix_result_roots() {
 	done
 }
 
+# in_use DIR — a running process has a file of DIR in its command line, for
+# example the python of a .venv. The path is escaped: pgrep -f takes a regex.
+in_use() {
+	# shellcheck disable=SC2016 # the $ is a sed regex anchor, not a variable
+	pgrep -f -- "$(printf '%s/' "$1" | sed 's/[][\.*^$()+?{}|]/\\&/g')" >/dev/null 2>&1
+}
+
 # Match the process name, not the command line: -f finds "uv" in any
 # command that contains those two letters.
 is_running() {
@@ -224,6 +231,18 @@ fi
 step "Caches de ferramentas"
 have pip && pip cache purge
 have uv && uv cache clean
+have npm && npm cache clean --force
+# npx keeps each package it runs in ~/.npm/_npx, and "npm cache clean" does
+# not touch it. The MCP servers of Claude run from it: keep the ones that run.
+for dir in "$HOME"/.npm/_npx/*; do
+	[ -d "$dir" ] || continue
+	if in_use "$dir"; then
+		printf '    mantido: %s (em uso)\n' "$dir"
+		continue
+	fi
+	rm -rf -- "$dir"
+	printf '    apagado: %s\n' "$dir"
+done
 have go && go clean -cache -modcache
 for dir in debuginfod_client thumbnails; do
 	if [ -d "$HOME/.cache/$dir" ]; then
