@@ -8,5 +8,5 @@ case "$BROWSER" in
 	qutebrowser) qutebrowser $URL;;
 	chromium) chromium --profile-directory="Profile 0" $URL ;;
 	helium) helium-browser --profile-directory="Profile 1" $URL ;;
-	*) qutebrowser $1;;
+	*) helium-browser --profile-directory="Profile 1" $1;;
 esac
