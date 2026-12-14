@@ -175,6 +175,27 @@ in_use() {
 	pgrep -f -- "$(printf '%s/' "$1" | sed 's/[][\.*^$()+?{}|]/\\&/g')" >/dev/null 2>&1
 }
 
+# docker_volumes — the volumes that no container uses, one line each: size,
+# creation date, origin, name. The origin is "compose project/volume"; an
+# anonymous volume (a hash as name) has none, so its date is the clue.
+docker_volumes() {
+	sizes=$(docker system df -v --format '{{range .Volumes}}{{.Name}} {{.Size}}{{println}}{{end}}')
+	docker volume ls -q -f dangling=true | while read -r volume; do
+		if printf '%s\n' "$DOCKER_KEEP_VOLUMES" | grep -qxF -- "$volume"; then
+			printf '    mantido: volume %s\n' "$volume" >&2
+			continue
+		fi
+		size=$(printf '%s\n' "$sizes" | awk -v v="$volume" '$1 == v {print $2}')
+		info=$(docker volume inspect --format \
+			'{{.CreatedAt}} {{with .Labels}}{{index . "com.docker.compose.project"}}/{{index . "com.docker.compose.volume"}}{{end}}' \
+			-- "$volume")
+		date=${info%%T*}
+		origin=${info#* }
+		case "$origin" in "" | / | "$info") origin=anônimo ;; esac
+		printf '%9s  %s  %-30s  %s\n' "${size:-?}" "$date" "$origin" "$volume"
+	done
+}
+
 # Match the process name, not the command line: -f finds "uv" in any
 # command that contains those two letters.
 is_running() {
@@ -297,13 +318,17 @@ step "Docker"
 if have docker && docker info >/dev/null 2>&1; then
 	docker system prune -a -f
 	# Not "volume prune -a": it takes every unused volume, the kept ones too.
-	docker volume ls -q -f dangling=true | while read -r volume; do
-		if printf '%s\n' "$DOCKER_KEEP_VOLUMES" | grep -qxF -- "$volume"; then
-			printf '    mantido: volume %s\n' "$volume"
-		elif docker volume rm -- "$volume" >/dev/null; then
-			printf '    apagado: volume %s\n' "$volume"
-		fi
-	done
+	if have fzf; then
+		docker_volumes |
+			fzf --multi --reverse --header="$FZF_HEADER" --bind 'ctrl-a:select-all' |
+			awk '{print $NF}' | while read -r volume; do
+				if docker volume rm -- "$volume" >/dev/null; then
+					printf '    apagado: volume %s\n' "$volume"
+				fi
+			done
+	else
+		skip "fzf não instalado: volumes não apagados"
+	fi
 else
 	skip "docker não instalado ou parado"
 fi
