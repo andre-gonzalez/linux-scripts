@@ -1,6 +1,6 @@
 #!/bin/sh
 
 # Laptop panel only. The layout lives in the autorandr profile
-# ~/.config/autorandr/laptop; its postswitch hook does the rest (DPI, keyboard,
+# ~/.config/autorandr/laptop-<host>; its postswitch hook does the rest (DPI, keyboard,
 # wallpaper, status bar).
-exec autorandr --load laptop
+exec autorandr --load "laptop-$(uname -n)"
