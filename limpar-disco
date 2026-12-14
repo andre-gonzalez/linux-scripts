@@ -202,6 +202,18 @@ is_running() {
 	pgrep -i -x -- "$1" >/dev/null 2>&1
 }
 
+# pick TITLE TEXT COLUMNS — the multi-select of fzf for the items to delete.
+# The border shows TITLE; the header shows TEXT, the keys and COLUMNS (the
+# column names, printed with the printf format of the list so that they align).
+# An empty list does not open: --exit-0.
+pick() {
+	fzf --multi --reverse --exit-0 --bind 'ctrl-a:select-all' \
+		--border=rounded --border-label=" $1 " --border-label-pos=3 \
+		--header="$2
+$FZF_HEADER
+$3"
+}
+
 FREE_BEFORE=$(avail_bytes)
 
 sudo -v || exit 1
@@ -247,7 +259,9 @@ if have nix-store; then
 	NIX_SIZES=$(nix_exclusive_sizes)
 	if [ -L "$NIX_SYSTEM_PROFILE" ] && have fzf; then
 		numbers=$(nix_generations | sort -rn |
-			fzf --multi --reverse --header="$FZF_HEADER" --bind 'ctrl-a:select-all' |
+			pick "Gerações do NixOS" \
+				"Marque as gerações para apagar. Tamanho: o espaço que só ela ocupa." \
+				"$(printf '%5s  %10s  %-16s  %s' Num Tamanho Data Versao)" |
 			awk '{print $1}' | tr '\n' ' ')
 		if [ -n "$numbers" ]; then
 			# shellcheck disable=SC2086 # one generation number per word
@@ -258,7 +272,10 @@ if have nix-store; then
 	fi
 	if have fzf; then
 		nix_result_roots |
-			fzf --multi --reverse --header="$FZF_HEADER" --bind 'ctrl-a:select-all' |
+			pick "Links result do nix build" \
+				"Marque os links para apagar. São atalhos para builds antigos; o nix build os cria de novo.
+Tamanho: o espaço que só o link ocupa." \
+				"$(printf '%10s  %s' Tamanho Link)" |
 			while read -r _size path; do
 				rm -f -- "$path"
 				printf '    apagado: %s\n' "$path"
@@ -296,7 +313,9 @@ done
 step "Ambientes de projetos (.venv e Gradle)"
 if have fzf; then
 	project_envs |
-		fzf --multi --reverse --header="$FZF_HEADER" --bind 'ctrl-a:select-all' |
+		pick "Ambientes .venv e cache do Gradle" \
+			"Marque os diretórios para apagar. uv sync ou o Gradle os criam de novo." \
+			"$(printf '%10s  %-10s  %s' Tamanho Data Caminho)" |
 		while read -r _size _date path; do
 			if [ "$path" = "$GRADLE_CACHE_DIR" ]; then
 				if pgrep -f GradleDaemon >/dev/null 2>&1; then
@@ -320,7 +339,9 @@ if have docker && docker info >/dev/null 2>&1; then
 	# Not "volume prune -a": it takes every unused volume, the kept ones too.
 	if have fzf; then
 		docker_volumes |
-			fzf --multi --reverse --header="$FZF_HEADER" --bind 'ctrl-a:select-all' |
+			pick "Volumes do Docker sem container" \
+				"Marque os volumes para apagar. Os dados deles não voltam." \
+				"$(printf '%9s  %-10s  %-30s  %s' Tamanho Criado Origem Nome)" |
 			awk '{print $NF}' | while read -r volume; do
 				if docker volume rm -- "$volume" >/dev/null; then
 					printf '    apagado: volume %s\n' "$volume"
@@ -361,7 +382,9 @@ if have fzf && [ -d "$HOME/.cache" ]; then
 		while read -r kb path; do
 			printf '%10s  %s\n' "$(human $((kb * 1024)))" "${path##*/}"
 		done |
-		fzf --multi --reverse --header="$FZF_HEADER" --bind 'ctrl-a:select-all' |
+		pick "Caches em ~/.cache" \
+			"Marque os caches para apagar. Os programas os criam de novo." \
+			"$(printf '%10s  %s' Tamanho Diretorio)" |
 		while read -r _size name; do
 			process=$(cache_process "$name")
 			if is_running "$process"; then
@@ -411,7 +434,9 @@ if have snapper && have fzf; then
 					printf '%-4s %5s  %-6s  %s  %10s  %s\n' \
 						"$config" "$number" "$type" "$date" "$used" "$description"
 				done
-		done | fzf --multi --reverse --header="$FZF_HEADER" --bind 'ctrl-a:select-all'
+		done | pick "Snapshots do snapper" \
+			"Marque os snapshots para apagar. Exclusivo: o espaço que só ele ocupa." \
+			"$(printf '%-4s %5s  %-6s  %-19s  %10s  %s' Conf Num Tipo Data Exclusivo Descricao)"
 	)
 	for config in $configs; do
 		numbers=$(printf '%s\n' "$selected" | awk -v c="$config" '$1 == c {print $2}' | tr '\n' ' ')
