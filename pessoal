@@ -1,8 +1,17 @@
 #!/bin/sh
 
-/usr/bin/dash $HOME/.scripts/web-pessoal &
-/usr/bin/dash $HOME/.scripts/pessoal-tmux &
-/usr/bin/bash $HOME/.scripts/configure-trackball.sh &
+# Start each program only if not already running (idempotent).
+run_if_not_running() {
+	pattern=$1
+	shift
+	if ! pgrep -f "$pattern" >/dev/null 2>&1; then
+		"$@" &
+	fi
+}
+run_if_not_running "web-pessoal"  $HOME/.scripts/web-pessoal &
+run_if_not_running "pessoal-tmux"  $HOME/.scripts/pessoal-tmux &
+run_if_not_running "trackball"  $HOME/.scripts/configure-trackball.sh &
+run_if_not_running "code" st -t code -e herdr --session code
 # /usr/bin/calibre &
 kill-xautolock.sh &
 rm $HOME/Downloads &
