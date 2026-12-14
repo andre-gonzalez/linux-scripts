@@ -18,6 +18,7 @@ BACKUP_LOG_DIR="$HOME/.local/state/backup-scripts"
 BACKUP_STAGING_DIR="/var/tmp/backup-staging"
 STEAM_DIR="$HOME/.local/share/Steam"
 NIX_SYSTEM_PROFILE=/nix/var/nix/profiles/system
+GRADLE_CACHE_DIR="$HOME/.gradle/caches"
 NCDU_CMD="ncdu --exclude .snapshots --exclude-kernfs /"
 FZF_HEADER='Tab: marcar  ctrl-a: todos  Enter: apagar  Esc: nada'
 # Caches in ~/.cache below this size are not offered in fzf.
@@ -147,6 +148,26 @@ nix_result_roots() {
 	done
 }
 
+# project_envs — the Python .venv directories in $HOME and the Gradle caches,
+# one line each: size, date of the last change, path. "uv sync" or
+# "pip install" makes a .venv again; Gradle downloads its caches again.
+# ~/.local is left out: pipx keeps the venvs of installed tools there.
+project_envs() {
+	{
+		find "$HOME" -xdev \( -name .cache -o -name .local -o -name Steam \
+			-o -name .git -o -name node_modules -o -name .snapshots \) -prune \
+			-o -type d -name .venv -prune -print 2>/dev/null
+		if [ -d "$GRADLE_CACHE_DIR" ]; then
+			printf '%s\n' "$GRADLE_CACHE_DIR"
+		fi
+	} | while IFS= read -r path; do
+		printf '%s %s %s\n' "$(du -sk -- "$path" | cut -f 1)" \
+			"$(date -r "$path" '+%Y-%m-%d')" "$path"
+	done | sort -rn | while read -r kb date path; do
+		printf '%10s  %s  %s\n' "$(human $((kb * 1024)))" "$date" "$path"
+	done
+}
+
 # in_use DIR — a running process has a file of DIR in its command line, for
 # example the python of a .venv. The path is escaped: pgrep -f takes a regex.
 in_use() {
@@ -250,6 +271,27 @@ for dir in debuginfod_client thumbnails; do
 		printf '    apagado: ~/.cache/%s\n' "$dir"
 	fi
 done
+
+step "Ambientes de projetos (.venv e Gradle)"
+if have fzf; then
+	project_envs |
+		fzf --multi --reverse --header="$FZF_HEADER" --bind 'ctrl-a:select-all' |
+		while read -r _size _date path; do
+			if [ "$path" = "$GRADLE_CACHE_DIR" ]; then
+				if pgrep -f GradleDaemon >/dev/null 2>&1; then
+					printf '    mantido: %s (o Gradle está rodando)\n' "$path"
+					continue
+				fi
+			elif in_use "$path"; then
+				printf '    mantido: %s (em uso)\n' "$path"
+				continue
+			fi
+			rm -rf -- "$path"
+			printf '    apagado: %s\n' "$path"
+		done
+else
+	skip "fzf não instalado"
+fi
 
 step "Docker"
 if have docker && docker info >/dev/null 2>&1; then
