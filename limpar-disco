@@ -17,6 +17,7 @@ PROMPT_NO_YES='No\nYes'
 BACKUP_LOG_DIR="$HOME/.local/state/backup-scripts"
 BACKUP_STAGING_DIR="/var/tmp/backup-staging"
 STEAM_DIR="$HOME/.local/share/Steam"
+NIX_SYSTEM_PROFILE=/nix/var/nix/profiles/system
 NCDU_CMD="ncdu --exclude .snapshots --exclude-kernfs /"
 FZF_HEADER='Tab: marcar  ctrl-a: todos  Enter: apagar  Esc: nada'
 # Caches in ~/.cache below this size are not offered in fzf.
@@ -77,6 +78,75 @@ cache_process() {
 	esac
 }
 
+# nix_exclusive_sizes — "root<TAB>bytes" for each GC root: the NAR size of the
+# store paths that only this root keeps. The deletion of this root alone frees
+# about that much. A path that two roots share counts for neither, so the
+# deletion of two roots can free more than the sum of their sizes. The roots
+# that only root can see (running processes) are not counted.
+nix_exclusive_sizes() {
+	for root in "$NIX_SYSTEM_PROFILE"-*-link /run/current-system /run/booted-system \
+		/nix/var/nix/profiles/per-user/*/* "$HOME"/.local/state/nix/profiles/* \
+		/nix/var/nix/gcroots/auto/*; do
+		[ -e "$root" ] || continue
+		# An auto root is named by its link, the same name as in the lists.
+		case "$root" in
+		/nix/var/nix/gcroots/auto/*) name=$(readlink -- "$root") ;;
+		*) name=$root ;;
+		esac
+		nix path-info -r -s -- "$root" 2>/dev/null |
+			awk -v r="$name" '{printf "%s\t%s\t%s\n", r, $1, $2}'
+	done | awk -F '\t' '
+		!($2 in owner) { owner[$2] = $1; size[$2] = $3; next }
+		owner[$2] != $1 { shared[$2] = 1 }
+		END {
+			for (p in owner) if (!(p in shared)) excl[owner[p]] += size[p]
+			for (r in excl) printf "%s\t%d\n", r, excl[r]
+		}'
+}
+
+# exclusive_size ROOT — the bytes of ROOT in $NIX_SIZES, 0 if it has none.
+exclusive_size() {
+	printf '%s\n' "$NIX_SIZES" | awk -F '\t' -v r="$1" '$1 == r { b = $2 } END { print b + 0 }'
+}
+
+# nix_generations — one line per NixOS system generation that is safe to
+# delete: number, size that only it keeps, date, version. The current and the
+# booted ones are left out.
+nix_generations() {
+	current=$(readlink -f "$NIX_SYSTEM_PROFILE")
+	booted=$(readlink -f /run/booted-system 2>/dev/null)
+	for link in "$NIX_SYSTEM_PROFILE"-*-link; do
+		[ -L "$link" ] || continue
+		target=$(readlink -f "$link")
+		[ "$target" = "$current" ] && continue
+		[ "$target" = "$booted" ] && continue
+		number=${link##*/system-}
+		number=${number%-link}
+		# stat, not date -r: date follows the link to a store path from 1970.
+		date=$(stat -c '%y' -- "$link" | cut -c 1-16)
+		version=$(cat "$link/nixos-version" 2>/dev/null)
+		size=$(human "$(exclusive_size "$link")")
+		printf '%5s  %10s  %s  %s\n' "$number" "$size" "$date" "$version"
+	done
+}
+
+# nix_result_roots — the "result" links of nix build in $HOME, with the size
+# that only the link keeps in the store.
+nix_result_roots() {
+	for root in /nix/var/nix/gcroots/auto/*; do
+		link=$(readlink -- "$root") || continue
+		case "$link" in
+		"$HOME"/.local/state/* | "$HOME"/.cache/*) continue ;;
+		"$HOME"/*) ;;
+		*) continue ;;
+		esac
+		[ -L "$link" ] && [ -e "$link" ] || continue
+		printf '%s %s\n' "$(exclusive_size "$link")" "$link"
+	done | sort -rn | while read -r bytes link; do
+		printf '%10s  %s\n' "$(human "$bytes")" "$link"
+	done
+}
+
 # Match the process name, not the command line: -f finds "uv" in any
 # command that contains those two letters.
 is_running() {
@@ -122,11 +192,31 @@ if have pacman; then
 		printf '    nenhum pacote órfão\n'
 	fi
 fi
-if have nix-collect-garbage; then
-	nix-env --list-generations -p /nix/var/nix/profiles/system 2>/dev/null | tail -n 5
-	if confirm "Apagar gerações do Nix com mais de 7 dias?"; then
-		sudo nix-collect-garbage --delete-older-than 7d
-		nix-collect-garbage --delete-older-than 7d
+if have nix-store; then
+	step "Nix"
+	# The size of each generation and each "result" link: what only it keeps.
+	NIX_SIZES=$(nix_exclusive_sizes)
+	if [ -L "$NIX_SYSTEM_PROFILE" ] && have fzf; then
+		numbers=$(nix_generations | sort -rn |
+			fzf --multi --reverse --header="$FZF_HEADER" --bind 'ctrl-a:select-all' |
+			awk '{print $1}' | tr '\n' ' ')
+		if [ -n "$numbers" ]; then
+			# shellcheck disable=SC2086 # one generation number per word
+			sudo nix-env -p "$NIX_SYSTEM_PROFILE" --delete-generations $numbers
+			# The boot menu lists the deleted generations until it is written again.
+			sudo "$NIX_SYSTEM_PROFILE/bin/switch-to-configuration" boot
+		fi
+	fi
+	if have fzf; then
+		nix_result_roots |
+			fzf --multi --reverse --header="$FZF_HEADER" --bind 'ctrl-a:select-all' |
+			while read -r _size path; do
+				rm -f -- "$path"
+				printf '    apagado: %s\n' "$path"
+			done
+	fi
+	sudo nix-store --gc
+	if confirm "Deduplicar o /nix/store (demora alguns minutos)?"; then
 		sudo nix-store --optimise
 	fi
 fi
