@@ -1,0 +1,9 @@
+#!/bin/sh
+# ac — control the Midea air conditioners (quarto, escritorio).
+#
+# With no arguments, open the dmenu menu (AC -> action -> value).
+# With arguments, run one command, for example:
+#   ac escritorio 23        ac both off        ac quarto profile sleep
+# See "ac --help". The code lives in ~/projects/air-conditioner
+# (installed with "uv tool install --editable .").
+exec midea-ac "$@"
